@@ -2,14 +2,32 @@ name: Build Swiftgram IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      target_ref:
+        description: "Branch or tag in Swiftgram/Telegram-iOS"
+        required: true
+        default: "master"
+        type: string
+      runner_label:
+        description: "macOS runner label"
+        required: true
+        default: "macos-14"
+        type: choice
+        options:
+          - "macos-14"
+          - "macos-15"
+          - "macos-15-intel"
+          - "macos-latest"
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner_label }}
 
     steps:
       - uses: actions/checkout@v4
         with:
+          repository: Swiftgram/Telegram-iOS
+          ref: ${{ inputs.target_ref }}
           submodules: 'recursive'
           fetch-depth: '0'
 
