@@ -17,6 +17,9 @@ extension UpdateInterpreter {
     }
     
     mutating func applyDeleteMessages(_ updateDeleteMessagesData: Api.Update.Cons_updateDeleteMessages) {
+        if mxAntiRevokeEnabled() {
+            return
+        }
         updatedState.deleteMessagesWithGlobalIds(updateDeleteMessagesData.messages)
     }
     
@@ -341,4 +344,23 @@ extension UpdateInterpreter {
         let (peer, msgId) = (updateMessageWidgetDataData.peer, updateMessageWidgetDataData.msgId)
         updatedState.updateMessageWidgetData(MessageId(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, id: msgId), chatData: messageWidgetDataChange(updateMessageWidgetDataData.chatData), publicData: messageWidgetDataChange(updateMessageWidgetDataData.publicData), publicDataHash: updateMessageWidgetDataData.publicDataHash)
     }
+}
+
+private func mxAntiRevokeEnabled() -> Bool {
+    if UserDefaults.standard.bool(forKey: "MxAntiRevoke") {
+        return true
+    }
+    var bundleId = Bundle.main.bundleIdentifier ?? ""
+    if let range = bundleId.range(of: ".NotificationServiceExtension") {
+        bundleId = String(bundleId[..<range.lowerBound])
+    } else if let range = bundleId.range(of: ".NotificationService") {
+        bundleId = String(bundleId[..<range.lowerBound])
+    }
+    let candidates = bundleId.isEmpty ? ["group.app.swiftgram.ios"] : ["group.\(bundleId)", "group.app.swiftgram.ios"]
+    for suite in candidates {
+        if let shared = UserDefaults(suiteName: suite), shared.bool(forKey: "MxAntiRevoke") {
+            return true
+        }
+    }
+    return false
 }
