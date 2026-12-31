@@ -2551,10 +2551,13 @@ private final class NotificationServiceHandler {
                                 completed()
                             }
                         case let .deleteMessage(ids):
-                            Logger.shared.log("NotificationService \(episode)", "Will delete messages \(ids)")
+                            let mxKeepDeleted = mxAntiRevokeEnabled()
+                            Logger.shared.log("NotificationService \(episode)", mxKeepDeleted ? "Anti-Delete: preserving \(ids.count) message(s) in Postbox" : "Will delete messages \(ids)")
                             let mediaBox = stateManager.postbox.mediaBox
                             let _ = (stateManager.postbox.transaction { transaction -> Void in
-                                _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, deleteMedia: true)
+                                if !mxKeepDeleted {
+                                    _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, deleteMedia: true)
+                                }
                             }
                             |> deliverOn(strongSelf.queue)).start(completed: {
                                 UNUserNotificationCenter.current().getDeliveredNotifications(completionHandler: { notifications in
@@ -3380,3 +3383,22 @@ extension NotificationContent {
     }
 }
 //
+
+private func mxAntiRevokeEnabled() -> Bool {
+    if UserDefaults.standard.bool(forKey: "MxAntiRevoke") {
+        return true
+    }
+    var bundleId = Bundle.main.bundleIdentifier ?? ""
+    if let range = bundleId.range(of: ".NotificationServiceExtension") {
+        bundleId = String(bundleId[..<range.lowerBound])
+    } else if let range = bundleId.range(of: ".NotificationService") {
+        bundleId = String(bundleId[..<range.lowerBound])
+    }
+    let candidates = bundleId.isEmpty ? ["group.app.swiftgram.ios"] : ["group.\(bundleId)", "group.app.swiftgram.ios"]
+    for suite in candidates {
+        if let shared = UserDefaults(suiteName: suite), shared.bool(forKey: "MxAntiRevoke") {
+            return true
+        }
+    }
+    return false
+}
