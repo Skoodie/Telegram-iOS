@@ -1,0 +1,94 @@
+name: Build Swiftgram (Mx Anti-Delete)
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Optional bundle ID override (leave empty for repo default)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Inspect runner & free disk space
+        run: |
+          df -h
+          ls -d /Applications/Xcode*.app || true
+          sudo rm -rf /Applications/Xcode_*.app/Contents/Developer/Platforms/WatchOS*.platform || true
+          sudo rm -rf /Applications/Xcode_*.app/Contents/Developer/Platforms/AppleTVOS*.platform || true
+          df -h
+
+      - name: Select Xcode
+        run: |
+          XCODE_VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')
+          echo "versions.json requests Xcode: $XCODE_VERSION"
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          else
+            LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+            echo "Requested Xcode $XCODE_VERSION not found on runner, using: $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Move repo to canonical path
+        run: |
+          sudo mkdir -p /Users/Shared
+          sudo rm -rf /Users/Shared/telegram-ios
+          cp -R "$GITHUB_WORKSPACE" /Users/Shared/telegram-ios
+
+      - name: Build unsigned IPA
+        run: |
+          set -euxo pipefail
+          SOURCE_DIR=/Users/Shared/telegram-ios
+          BAZEL_USER_ROOT="/private/var/tmp/_bazel_containerhost"
+          cd "$SOURCE_DIR"
+
+          CONFIG_PATH="build-system/appstore-configuration.json"
+          if [ -n "${{ github.event.inputs.bundle_id }}" ]; then
+            python3 - <<'PY'
+          import json, os
+          cfg = json.load(open("build-system/appstore-configuration.json"))
+          cfg["bundle_id"] = os.environ["INPUT_BUNDLE_ID"]
+          json.dump(cfg, open("build-system/custom-configuration.json", "w"), indent=2)
+          PY
+            CONFIG_PATH="build-system/custom-configuration.json"
+          fi
+
+          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
+          APP_VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')
+          COMMIT_COUNT=$(git rev-list --count HEAD)
+          BUILD_NUMBER=$((COMMIT_COUNT + BUILD_NUMBER_OFFSET))
+
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --bazelUserRoot="$BAZEL_USER_ROOT" \
+            build \
+            --configurationPath="$CONFIG_PATH" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber="$BUILD_NUMBER"
+
+          mkdir -p build/artifacts
+          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa build/artifacts/Swiftgram-MxAntiDelete-unsigned.ipa
+        env:
+          INPUT_BUNDLE_ID: ${{ github.event.inputs.bundle_id }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Swiftgram-MxAntiDelete-unsigned
+          path: /Users/Shared/telegram-ios/build/artifacts/Swiftgram-MxAntiDelete-unsigned.ipa
+          retention-days: 14
